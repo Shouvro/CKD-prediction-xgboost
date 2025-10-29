@@ -11,6 +11,9 @@ app = Flask(__name__)
 MODEL_PATH = os.environ.get("MODEL_PATH", "pipeline.joblib")
 
 
+CKD_CLASS_VALUE = 0
+
+
 def _load_model():
     try:
         from xgboost.sklearn import XGBModel  # type: ignore
@@ -162,14 +165,36 @@ def make_prediction(features: pd.DataFrame) -> Dict[str, float]:
         else prediction_raw
     )
 
+    label_value = int(prediction)
+
+    if hasattr(model, "classes_"):
+        classes = list(model.classes_)  # type: ignore[attr-defined]
+    else:
+        classes = None
+
+    if classes and label_value not in classes:
+        try:
+            label_value = classes[label_value]
+        except (IndexError, TypeError):
+            label_value = int(classes[0])
+
     if hasattr(model, "predict_proba"):
         probabilities = model.predict_proba(features)[0]
-        positive_probability = float(probabilities[1])
+        if classes and CKD_CLASS_VALUE in classes:
+            ckd_index = classes.index(CKD_CLASS_VALUE)
+        else:
+            ckd_index = 0
+        positive_probability = float(probabilities[ckd_index])
     else:
         positive_probability = None
 
+    label_text = (
+        "CKD likely" if label_value == CKD_CLASS_VALUE else "CKD unlikely"
+    )
+
     return {
-        "label": prediction,
+        "label": label_value,
+        "label_text": label_text,
         "probability": positive_probability,
     }
 
@@ -184,7 +209,8 @@ def index():
             features = prepare_features(request.form)
             prediction = make_prediction(features)
             result = {
-                "prediction": prediction["label"],
+                "prediction": prediction["label_text"],
+                "prediction_raw": prediction["label"],
                 "probability": prediction["probability"],
             }
         except ValueError as exc:
@@ -213,6 +239,7 @@ def api_predict():
     return jsonify(
         {
             "prediction": prediction["label"],
+            "prediction_text": prediction["label_text"],
             "probability": prediction["probability"],
         }
     )
